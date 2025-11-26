@@ -1,0 +1,235 @@
+getgenv().ciderSilent = {
+    ['Main'] = {
+        ['Keybinds'] = {
+            ['Silent Aim Target'] = 'Q',
+            ['Panic'] = 'L',
+        }
+    },
+    ['Enabled'] = true,
+    ['Target Mode'] = 'Target',
+    ['Target Line'] = true,
+    ['Hit Target'] = {
+        ['Hit Part'] = 'Closest Part',
+    },
+    ['FOV'] = {
+        ['Value'] = 550,
+        ['Visualize'] = false,
+    },
+    ['Prediction'] = {
+        ['X'] = 0.12523,
+        ['Y'] = 0.12523,
+        ['Z'] = 0.12523,
+
+        ['Power'] = {
+         ['Enabled'] = false,
+        ['Prediction Power'] = 1.01,
+        }
+    }
+}
+
+local Players = game:GetService('Players')
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService('RunService')
+local UserInputService = game:GetService('UserInputService')
+
+local SilentAimEnabled = shared.ciderSilent['Enabled']
+local TargetedPlayer = nil
+local PanicMode = false
+local PreviousTarget = nil
+
+local bodyParts = {
+    'Head', 'UpperTorso', 'LowerTorso', 'LeftUpperArm', 'LeftLowerArm', 'LeftHand',
+    'RightUpperArm', 'RightLowerArm', 'RightHand', 'LeftUpperLeg', 'LeftLowerLeg',
+    'LeftFoot', 'RightUpperLeg', 'RightLowerLeg', 'RightFoot'
+}
+
+local fov = Drawing.new('Circle')
+fov.Thickness = 1
+fov.Radius = math.rad(shared.ciderSilent['FOV']['Value']) * 100
+fov.Color = Color3.fromRGB(0, 255, 0)
+fov.Filled = false
+fov.Transparency = 1
+fov.Visible = shared.ciderSilent['FOV']['Visualize'] and not PanicMode
+
+local targetLine = Drawing.new('Line')
+targetLine.Thickness = 1
+targetLine.Color = Color3.fromRGB(255, 255, 255)
+targetLine.Transparency = 1
+targetLine.Visible = false
+
+local function GetClosestBodyPart(player)
+    if not player or not player.Character then return nil end
+    
+    local mousePos = UserInputService:GetMouseLocation()
+    local closestPart = nil
+    local closestDistance = math.huge
+    
+    for _, partName in pairs(bodyParts) do
+        local part = player.Character:FindFirstChild(partName)
+        if part then
+            local worldPos = part.CFrame.Position
+            local screenPos, onScreen = Camera:WorldToViewportPoint(worldPos)
+            if onScreen and screenPos.Z > 0 then
+                local screenPosition = Vector2.new(screenPos.X, screenPos.Y)
+                local deltaX = mousePos.X - screenPosition.X
+                local deltaY = mousePos.Y - screenPosition.Y
+                local distance = math.sqrt(deltaX^2 + deltaY^2)
+                if distance < closestDistance then
+                    closestDistance = distance
+                    closestPart = part
+                end
+            end
+        end
+    end
+    
+    return closestPart, closestDistance
+end
+
+local function GetClosestPlayer()
+    local mousePos = UserInputService:GetMouseLocation()
+    local closestPlayer = nil
+    local closestDistance = math.huge
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild('Humanoid') and player.Character.Humanoid.Health > 0 then
+            local part, distance = GetClosestBodyPart(player)
+            if part and distance < closestDistance and distance <= (math.rad(shared.ciderSilent['FOV']['Value']) * 100) then
+                closestDistance = distance
+                closestPlayer = player
+            end
+        end
+    end
+    
+    return closestPlayer
+end
+
+RunService.RenderStepped:Connect(function()
+    local mousePos = UserInputService:GetMouseLocation()
+    fov.Position = mousePos
+    fov.Radius = math.rad(shared.ciderSilent['FOV']['Value']) * 100
+    fov.Visible = shared.ciderSilent['FOV']['Visualize'] and not PanicMode
+    
+    if shared.ciderSilent['Target Line'] and TargetedPlayer and TargetedPlayer.Character and not PanicMode then
+        local hrpPart = TargetedPlayer.Character:FindFirstChild('HumanoidRootPart')
+        if hrpPart then
+            local hrpWorldPos = hrpPart.CFrame.Position
+            local hrpScreenPos, onScreen = Camera:WorldToViewportPoint(hrpWorldPos)
+            if onScreen and hrpScreenPos.Z > 0 then
+                local hrpPosition = Vector2.new(hrpScreenPos.X, hrpScreenPos.Y)
+                
+                targetLine.From = hrpPosition
+                targetLine.To = mousePos
+                targetLine.Visible = true
+            else
+                targetLine.Visible = false
+            end
+        else
+            targetLine.Visible = false
+        end
+    else
+        targetLine.Visible = false
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    if input.KeyCode == Enum.KeyCode[shared.ciderSilent['Main']['Keybinds']['Silent Aim Target']] then
+        if shared.ciderSilent['Target Mode'] == 'Target' then
+            if TargetedPlayer then
+                TargetedPlayer = nil
+            else
+                TargetedPlayer = GetClosestPlayer()
+            end
+        end
+    elseif input.KeyCode == Enum.KeyCode[shared.ciderSilent['Main']['Keybinds']['Panic']] then
+        PanicMode = not PanicMode
+        if PanicMode then
+            PreviousTarget = TargetedPlayer
+            TargetedPlayer = nil
+        else
+            TargetedPlayer = nil
+        end
+        fov.Visible = shared.ciderSilent['FOV']['Visualize'] and not PanicMode
+        if not shared.ciderSilent['Target Line'] then
+            targetLine.Visible = false
+        end
+    end
+end)
+
+local oldIndex
+oldIndex = hookmetamethod(game, '__index', function(self, key)
+    if self == Mouse and key:lower() == 'hit' and shared.ciderSilent['Enabled'] and not PanicMode then
+        local targetPlayer = nil
+        
+        if shared.ciderSilent['Target Mode'] == 'Target' and TargetedPlayer then
+            targetPlayer = TargetedPlayer
+        elseif shared.ciderSilent['Target Mode'] == 'Automatic' then
+            targetPlayer = GetClosestPlayer()
+        end
+        
+        -- Check for Dummy bot if no player target found
+        if not targetPlayer then
+            local dummy = workspace:FindFirstChild('Bots')
+                and workspace.Bots:FindFirstChild('Dummy')
+            if
+                dummy
+                and dummy:FindFirstChild('HumanoidRootPart')
+                and dummy:FindFirstChild('Humanoid')
+                and dummy.Humanoid.Health > 0
+            then
+                targetPlayer = {Character = dummy, Name = 'Dummy'}
+            end
+        end
+        
+        if targetPlayer and targetPlayer.Character then
+            local targetPart = nil
+            
+            if shared.ciderSilent['Hit Target']['Hit Part'] == 'Closest Part' then
+                targetPart = GetClosestBodyPart(targetPlayer)
+            else
+                targetPart = targetPlayer.Character:FindFirstChild(shared.ciderSilent['Hit Target']['Hit Part'])
+            end
+            
+            if targetPart then
+                local mousePos = UserInputService:GetMouseLocation()
+                local worldPos = targetPart.CFrame.Position
+                local screenPos, onScreen = Camera:WorldToViewportPoint(worldPos)
+                if onScreen and screenPos.Z > 0 then
+                    local screenPosition = Vector2.new(screenPos.X, screenPos.Y)
+                    local deltaX = mousePos.X - screenPosition.X
+                    local deltaY = mousePos.Y - screenPosition.Y
+                    local distance = math.sqrt(deltaX^2 + deltaY^2)
+                    
+                    if distance <= (math.rad(shared.ciderSilent['FOV']['Value']) * 100) then
+                        local velocity = targetPart.Parent:FindFirstChild('HumanoidRootPart') and targetPart.Parent.HumanoidRootPart.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+                        local predConfig = shared.ciderSilent['Prediction']
+                        
+                         local prediction
+                         if predConfig['Power']['Enabled'] then
+                             local predPower = predConfig['Power']['Prediction Power']
+                             prediction = Vector3.new(
+                                 velocity.X * predConfig['X'] * predPower,
+                                 velocity.Y * predConfig['Y'] * predPower,
+                                 velocity.Z * predConfig['Z'] * predPower
+                             )
+                         else
+                             prediction = Vector3.new(
+                                 velocity.X * predConfig['X'],
+                                 velocity.Y * predConfig['Y'],
+                                 velocity.Z * predConfig['Z']
+                             )
+                         end
+                        local predicted = targetPart.CFrame + prediction
+                        return predicted
+                    end
+                end
+            end
+        end
+    end
+    
+    return oldIndex(self, key)
+end)
+
